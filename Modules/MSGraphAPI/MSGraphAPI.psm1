@@ -7598,7 +7598,8 @@ function Export-IntunePolicyToExcel {
     All policies are fetched if no plaform is specified.
 
 .PARAMETER InputObject
-    (Optional) Pass the result of "Get-IntunePolicy" to the function.
+    (Optional) Pass the result of "Get-IntunePolicy -Assignment" to the function (without -Assignment, every policy with
+    settings is "To be reviewed" because no target is known).
     Get-IntunePolicy is used to query the settings related to the specified platforms if no object is passed to the function.
     In that case, you need to connect to the Microsoft Graph API before calling the function.
 
@@ -7693,7 +7694,8 @@ function Export-IntunePolicyToExcel {
 
     #region variables
     $InvocationName = $MyInvocation.MyCommand.Name
-    if (($null -eq (Get-MgContext)) -and ($null -eq $PSBoundParameters['InputObject'])) {
+    # The Graph context is only needed (and Get-MgContext only called) when the policies are not passed with -InputObject
+    if (($null -eq $PSBoundParameters['InputObject']) -and ($null -eq (Get-MgContext))) {
         throw 'Connect to the Graph API before using this function'
     }
     try {
@@ -8098,6 +8100,17 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
     }
     else {
         $PolicyList = $InputObject
+        # Get-IntunePolicy without -Assignment sets Targeted to 'N/A' and returns no assignment
+        $HasAssignmentData = $false
+        foreach ($Policy in $PolicyList) {
+            if ("$($Policy.Targeted)" -ne 'N/A') {
+                $HasAssignmentData = $true
+                break
+            }
+        }
+        if (-not $HasAssignmentData) {
+            Write-Warning -Message "[$InvocationName] The policies have no assignment data (Get-IntunePolicy without -Assignment): every policy with settings will be '$($ToBeReviewedCF.ConditionValue)'"
+        }
     }
 
     if (Test-Path -LiteralPath $Path) {
