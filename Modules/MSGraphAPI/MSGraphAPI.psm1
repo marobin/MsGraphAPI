@@ -7838,7 +7838,9 @@ function Export-IntunePolicyToExcel {
             [String]$Comment,
             [Parameter()]
             [AllowEmptyString()]
-            [String]$Hyperlink
+            [String]$Hyperlink,
+            [Parameter(Mandatory = $false, HelpMessage = 'The content is a formula (starting with =)')]
+            [Switch]$Formula
         )
 
         <#
@@ -7872,8 +7874,8 @@ Width
         $CellId = "$((Get-ExcelColumnName -ColumnNumber $Column).ColumnName)$Row"
         $Range = $Worksheet.Cells[$CellId]
         $ValueProperty = 'Value'
-        if ($Content -match '^=') {
-            # If the content starts with a "=" sign, consider the content to be a formula
+        if ($Formula.IsPresent) {
+            # Only the formulas of the function are written as formulas: a value starting with "=" (policy name, setting value) stays text
             $ValueProperty = 'Formula'
             $NumberFormat = 'General'
             # Replace the equal sign by _xlfn._xlws. and replace the local sheet reference [@[ColumnName]] by CurrentTableName[[#This Row],[ColumnName]]
@@ -7897,7 +7899,15 @@ Width
         elseif (($NumberFormat -eq 'Text') -and ("$Content".Trim() -eq '')) {
             $Params.Remove($ValueProperty)
         }
+        # Set-ExcelRange turns a value starting with "=" into a formula (and leaves the cell empty): such a value is set on the range
+        $IsEqualSignText = (-not $Formula.IsPresent) -and ($Params.ContainsKey('Value')) -and ("$Content" -match '^=')
+        if ($IsEqualSignText) {
+            $Params.Remove('Value')
+        }
         Set-ExcelRange @Params
+        if ($IsEqualSignText) {
+            $Range.Value = "$Content"
+        }
 
         if ("$Comment".Trim() -ne '') {
             # Add the comment and split its text every 80 characters (whole word) to enhance readability
@@ -8384,7 +8394,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = "$SettingPath"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = "$($Setting.ParentSettingName)\$($Setting.Name)".Trim('\').Replace("$($Setting.Name)\",''); HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; Comment = "$(if ($DescriptionInfo -eq 'Comment') {$Setting.description})" },
                                 $(if ($DescriptionInfo -match 'Column') { @{Content = $Setting.description; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true } } else { @{} }), # Add the column if needed
-                                @{Content = $ScopeFormula; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
+                                @{Content = $ScopeFormula; Formula = $true; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
                                 @{Content = "$($Setting.scope)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $Setting.Enabled; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $ValueStr; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true; Comment = "$ValueComment" },
@@ -8393,7 +8403,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = "$($Setting.RegistryName)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = "$($Setting.settingUri)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; Hyperlink = "$($Setting.infoUrl)" },
                                 @{Content = "$($PrevCommentHash["$($Policy.Name)"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
-                                @{Content = $StatusFormula; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
+                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
                             if ($null -eq $ColumnItem.HorizontalAlignment) { continue }
@@ -8468,13 +8478,13 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = "$($Policy.Name)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; HyperLink = $SummaryHash["$($Policy.Id)-$($Policy.Name)"] },
                                 @{Content = "$($Setting.Name)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 $(if ($DescriptionInfo -match 'Column') { @{Content = $Setting.description; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true } } else { @{} }), # Add the column if needed
-                                @{Content = $ScopeFormula; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
+                                @{Content = $ScopeFormula; Formula = $true; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
                                 @{Content = "$($Setting.scope)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = "$($Setting.Type)" -replace 'omaSetting'; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $ValueStr; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true; Comment = "$ValueComment" },
                                 @{Content = "$($Setting.settingUri)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; HyperLink = "$($Setting.infoUrl)" },
                                 @{Content = "$($PrevCommentHash["$($Policy.Name)"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
-                                @{Content = $StatusFormula; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
+                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
                             if ($null -eq $ColumnItem.HorizontalAlignment) { continue }
@@ -8538,7 +8548,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         $NetworkTypes = ($SettingHash.'Network Types'.ValueText -split ':' | Where-Object { $_ -match 'FW_?PROFILE_?TYPE' }) -replace '.*FW_?PROFILE_?TYPE_?([^:]+).*','$1'
                         $ColumnList = New-Object -TypeName System.Collections.ArrayList -ArgumentList @(,(
                                 @{Content = $Policy.Name; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; HyperLink = $SummaryHash["$($Policy.Id)-$($Policy.Name)"] },
-                                @{Content = $ScopeFormula; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
+                                @{Content = $ScopeFormula; Formula = $true; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
                                 @{Content = $SettingGroup.Name; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $SettingHash.Action.ValueText; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $false },
                                 @{Content = $SettingHash.Direction.Value; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $false },
@@ -8551,7 +8561,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = $SettingHash.Protocol.Value; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $false },
                                 @{Content = $SettingHash.'File Path'.Value; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $SettingHash.Description.Value; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
-                                @{Content = $StatusFormula; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
+                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
                             New-RowItem -Worksheet $Worksheet -row $DetailRow -Column $DetailColumn @ColumnItem
