@@ -8337,27 +8337,44 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         if ($WorksheetName -eq 'Configuration profiles') {
                             [String]$SettingName = "$($Setting.ParentSettingName)\$($Setting.Name)".Trim('\').Replace("$($Setting.Name)\",'')
                         }
-                        if (("$($setting.value)".Trim() -eq '') -and ($Setting.value -isnot [string])) {
-                            # The value is an object or is null if the setting state is just Enabled/Disabled
-                            [String]$ValueStr = ($setting.value | ConvertTo-Json) -replace '^null$'
+                        # The value is null when the setting state is just Enabled/Disabled
+                        [String]$ValueStr = ''
+                        if (($Setting.Value -is [String]) -or ($Setting.Value -is [ValueType])) {
+                            [String]$ValueStr = $Setting.Value
                         }
-                        elseif ($setting.value -is [array]) {
-                            [String]$ValueStr = $setting.value -join "`r`n"
+                        elseif ($Setting.Value -is [Array]) {
+                            # A list of simple values is written one per line, a list of objects (ex: ADMX list of name/value pairs) as JSON
+                            $IsSimpleList = $true
+                            foreach ($Item in $Setting.Value) {
+                                if (($Item -isnot [String]) -and ($Item -isnot [ValueType])) { $IsSimpleList = $false; break }
+                            }
+                            if ($IsSimpleList) {
+                                [String]$ValueStr = $Setting.Value -join "`r`n"
+                            }
+                            else {
+                                [String]$ValueStr = ConvertTo-Json -InputObject $Setting.Value -Depth 100
+                            }
                         }
-                        else {
-                            [String]$ValueStr = "$($Setting.ValueText) ($($Setting.Value))".Replace(' ()','') -replace '^\s+\(([^\(]+)\)$','$1'
+                        elseif ($null -ne $Setting.Value) {
+                            # Object, written as JSON with every level (the default depth of 2 truncates the nested settings)
+                            [String]$ValueStr = ConvertTo-Json -InputObject $Setting.Value -Depth 100
+                        }
+                        if ("$($Setting.ValueText)".Trim() -ne '') {
+                            [String]$ValueStr = "$($Setting.ValueText) ($ValueStr)".Replace(' ()', '')
                         }
                         # 32767 is the Excel cell size limit (https://support.microsoft.com/en-us/office/excel-specifications-and-limits-1672b34d-7043-467e-8e27-269d656771c3)
                         $ValueComment = ''
                         if ($ValueStr.Length -gt 32767) {
-                            $ValueStr = "$ValueStr".TrimEnd(')') -replace '^\s\(' # Replace the empty "$Setting.valueText ("
                             [String]$ValueStr = "[LongStringCompressed] $((Compress-ByteArray -String $ValueStr) -join ',')"
                             $ValueComment = $CompressedStringValueComment # Add instructions in the comment to extract the compressed string
                             if ($ValueStr.Length -gt 32767) {
                                 [String]$ValueStr = '[Skipped long string to avoid Excel error]'
                             }
                         }
-                        $DefaultValueStr = "$($Setting.defaultValueText) ($($Setting.defaultValue))".Replace(' ()','') -replace '^\s+\(([^\(]+)\)$','$1'
+                        [String]$DefaultValueStr = $Setting.defaultValue
+                        if ("$($Setting.defaultValueText)".Trim() -ne '') {
+                            [String]$DefaultValueStr = "$($Setting.defaultValueText) ($DefaultValueStr)".Replace(' ()', '')
+                        }
                         [String]$SettingPath = $Setting.SettingPath
                         if ("$SettingPath".Trim() -eq '') {
                             [String]$SettingPath = $Policy.Type
