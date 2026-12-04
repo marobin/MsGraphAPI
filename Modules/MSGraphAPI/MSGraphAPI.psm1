@@ -8351,7 +8351,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         $ValueComment = ''
                         if ($ValueStr.Length -gt 32767) {
                             $ValueStr = "$ValueStr".TrimEnd(')') -replace '^\s\(' # Replace the empty "$Setting.valueText ("
-                            [String]$ValueStr = "[LongStringCompressed] $((Compress-ByteArray -String $ValueStr)) -join ',')"
+                            [String]$ValueStr = "[LongStringCompressed] $((Compress-ByteArray -String $ValueStr) -join ',')"
                             $ValueComment = $CompressedStringValueComment # Add instructions in the comment to extract the compressed string
                             if ($ValueStr.Length -gt 32767) {
                                 [String]$ValueStr = '[Skipped long string to avoid Excel error]'
