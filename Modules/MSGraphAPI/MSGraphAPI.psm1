@@ -7705,7 +7705,12 @@ function Export-IntunePolicyToExcel {
 
     # Path of the Excel file
     if (Test-Path -LiteralPath $Destination -PathType Container) {
-        [String]$Path = '{0}\{1}-IntunePolicies-{2}.xlsx' -f $Destination, ($Platform -join '_'), (Get-Date -Format 'yyyyMMdd_HHmm')
+        # "All" when no platform is specified (the name started with "-")
+        [String]$PlatformName = $Platform -join '_'
+        if ($PlatformName -eq '') {
+            $PlatformName = 'All'
+        }
+        [String]$Path = Join-Path -Path $Destination -ChildPath ('{0}-IntunePolicies-{1}.xlsx' -f $PlatformName, (Get-Date -Format 'yyyyMMdd_HHmm'))
     }
     else {
         [String]$Path = $Destination
