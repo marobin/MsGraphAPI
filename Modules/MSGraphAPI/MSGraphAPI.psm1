@@ -8181,20 +8181,9 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
 
         # Retrieve the previous values for Status, Comment, and Policy scope
         [String]$PrevStatus = $PrevSummaryHash["$($Policy.Id)"].Status
-        <#
-        The previous status is used only if:
-            The previous status is different from the current one and is not empty
-            Current status = "To be reviewed" and previous status = "To be removed"
-            Current status = "Test policy" and previous status = "Production"
-    #>
-        if (
-            ("$PrevStatus" -ne '') `
-                -and ($PrevStatus -ne $Status) `
-                -and (($Status -eq '') `
-                    -or (($Status -eq $ToBeReviewedCF.ConditionValue) -and ($PrevStatus -eq $ToBeRemovedCF.ConditionValue)) `
-                    -or (($Status -eq $TestPolicyCF.ConditionValue) -and ($PrevStatus -eq $ProdPolicyCF.ConditionValue))
-            )
-        ) {
+        # The status of the previous export (computed or entered by a reviewer) wins: the computed status is only used for the new
+        # policies and the empty statuses
+        if ("$PrevStatus".Trim() -ne '') {
             $Status = "$PrevStatus"
         }
         [String]$PrevComment = $PrevSummaryHash["$($Policy.Id)"].Comment
