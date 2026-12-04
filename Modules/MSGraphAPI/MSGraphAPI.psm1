@@ -8298,13 +8298,15 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
         Write-Log -Message "[$InvocationName] ==========Processing $($PolicyGroup.Count) [$($PolicyGroup.Name)] policie(s)=========="
         $WorksheetName = $PolicyGroup.Name
         $Worksheet = $Excel.Workbook.Worksheets | Where-Object -Property Name -EQ $WorksheetName
+        $PrevCommentHash = @{}
         if ($null -ne $Worksheet) {
-            $PrevCommentHash = Import-Excel -Path "$Path" -WorksheetName $WorksheetName -AsText '*' | Select-Object -Property 'Policy name', 'Comment' | Convert-PSObjectArrayToHashTable -idProperty 'Policy name' -Verbose:$false
+            # Comments of the previous export by setting: "Policy name|Setting path|Setting name" (no setting path in the OMA-URI worksheet)
+            foreach ($PrevRow in (Import-Excel -ExcelPackage $Excel -WorksheetName $WorksheetName -AsText '*')) {
+                if ("$($PrevRow.Comment)".Trim() -eq '') { continue }
+                $PrevCommentHash["$($PrevRow.'Policy name')|$($PrevRow.'Setting path')|$($PrevRow.'Setting name')"] = "$($PrevRow.Comment)"
+            }
             Write-Log -Message "[$InvocationName] Removing existing worksheet named [$($Worksheet.Name)]"
             $Excel.Workbook.Worksheets.Delete($Worksheet.Index)
-        }
-        else {
-            $PrevCommentHash = @{}
         }
         $Worksheet = Add-Worksheet -ExcelPackage $Excel -WorksheetName $WorksheetName
         $Worksheet.TabColor = $DetailColor
@@ -8351,10 +8353,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                     foreach ($Setting in $Policy.Settings) {
                         $DetailRow++
                         $DetailColumn = 1
-                        [String]$SettingName = "$($Setting.Name)".Trim('\')
-                        if ($WorksheetName -eq 'Configuration profiles') {
-                            [String]$SettingName = "$($Setting.ParentSettingName)\$($Setting.Name)".Trim('\').Replace("$($Setting.Name)\",'')
-                        }
+                        [String]$SettingName = "$($Setting.ParentSettingName)\$($Setting.Name)".Trim('\').Replace("$($Setting.Name)\",'')
                         # The value is null when the setting state is just Enabled/Disabled
                         [String]$ValueStr = ''
                         if (($Setting.Value -is [String]) -or ($Setting.Value -is [ValueType])) {
@@ -8400,7 +8399,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         $ColumnList = New-Object -TypeName System.Collections.Generic.List[Object] -ArgumentList @(,(
                                 @{Content = "$($Policy.Name)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; HyperLink = $SummaryHash["$($Policy.Id)-$($Policy.Name)"] },
                                 @{Content = "$SettingPath"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
-                                @{Content = "$($Setting.ParentSettingName)\$($Setting.Name)".Trim('\').Replace("$($Setting.Name)\",''); HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; Comment = "$(if ($DescriptionInfo -eq 'Comment') {$Setting.description})" },
+                                @{Content = $SettingName; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; Comment = "$(if ($DescriptionInfo -eq 'Comment') {$Setting.description})" },
                                 $(if ($DescriptionInfo -match 'Column') { @{Content = $Setting.description; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true } } else { @{} }), # Add the column if needed
                                 @{Content = $ScopeFormula; Formula = $true; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $true },
                                 @{Content = "$($Setting.scope)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
@@ -8410,7 +8409,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = "$($Setting.RegistryKey)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = "$($Setting.RegistryName)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = "$($Setting.settingUri)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; Hyperlink = "$($Setting.infoUrl)" },
-                                @{Content = "$($PrevCommentHash["$($Policy.Name)"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
+                                @{Content = "$($PrevCommentHash["$($Policy.Name)|$SettingPath|$SettingName"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
                                 @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
@@ -8495,7 +8494,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = "$($Setting.Type)" -replace 'omaSetting'; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $ValueStr; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true; Comment = "$ValueComment" },
                                 @{Content = "$($Setting.settingUri)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; HyperLink = "$($Setting.infoUrl)" },
-                                @{Content = "$($PrevCommentHash["$($Policy.Name)"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
+                                @{Content = "$($PrevCommentHash["$($Policy.Name)||$($Setting.Name)"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
                                 @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
