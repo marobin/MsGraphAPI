@@ -7676,7 +7676,7 @@ function Export-IntunePolicyToExcel {
         [ValidateSet('None', 'Comment', 'SeparateColumn', 'SeparateColumnHidden')]
         [String]$DescriptionInfo = 'Comment',
 
-        [Parameter(Position = 6)]
+        [Parameter(Position = 7)]
         [String]$SummaryWorksheetName = 'Intune configuration (Summary)',
 
         [Switch]$IncludeSecretValue,
