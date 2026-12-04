@@ -7040,6 +7040,7 @@ function Get-IntunePolicy {
                                     Name              = $Setting.displayName
                                     Enabled           = $true
                                     Value             = $value
+                                    IsEncrypted       = [Bool]$Setting.isEncrypted
                                     infoUrl           = "$infoUrl"
                                     settingUri        = $Setting.omaUri
                                     applicability     = [PSCustomObject]@{
@@ -7623,6 +7624,11 @@ function Export-IntunePolicyToExcel {
 .PARAMETER SummaryWorksheetName
     Name of the summary worksheet.
 
+.PARAMETER IncludeSecretValue
+    Write the value of the encrypted OMA-URI settings (passwords, keys, ...) in the Excel file.
+    By default they are replaced by "[Secret value hidden]". Get-IntunePolicy only decrypts them when the Graph token has the
+    DeviceManagementConfiguration.ReadWrite.All permission.
+
 .PARAMETER Show
     Open the Excel file.
 
@@ -7672,6 +7678,8 @@ function Export-IntunePolicyToExcel {
 
         [Parameter(Position = 6)]
         [String]$SummaryWorksheetName = 'Intune configuration (Summary)',
+
+        [Switch]$IncludeSecretValue,
 
         [Switch]$Show
     )
@@ -8465,6 +8473,10 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         $DetailRow++
                         $DetailColumn = 1
                         [String]$ValueStr = $Setting.Value
+                        if (($Setting.IsEncrypted -eq $true) -and (-not $IncludeSecretValue.IsPresent)) {
+                            # Encrypted OMA-URI value (password, key, ...): not written unless asked for
+                            [String]$ValueStr = '[Secret value hidden]'
+                        }
                         # 32767 is the Excel cell size limit (https://support.microsoft.com/en-us/office/excel-specifications-and-limits-1672b34d-7043-467e-8e27-269d656771c3)
                         $ValueComment = ''
                         if ($ValueStr.Length -gt 32767) {
