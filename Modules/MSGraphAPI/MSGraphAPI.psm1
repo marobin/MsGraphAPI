@@ -6983,7 +6983,9 @@ function Get-IntunePolicy {
                     }
                 }
             }
-        if ($ADMXPresValue.keys.count -gt 0) {
+        # @().Count: with a single presentation value, .keys.count was 0 and the values were not fetched
+        $ADMXPresentationValueList = @{}
+        if (@($ADMXPresValue).Count -gt 0) {
             Start-Sleep -Seconds 5
             Write-Verbose -Message "[$InvocationName] Fetching $($ADMXPresValue.count) policy presentation value"
             # This endpoint is prown to throttling, hence the 2.5 seconds wait between each batch
