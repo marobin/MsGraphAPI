@@ -8216,7 +8216,7 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
         }
     }
     $PrevSummaryHash.Clear()
-    $ColumnList.Clear()
+    if ($null -ne $ColumnList) { $ColumnList.Clear() }
     $Range = $Worksheet.Cells["A1:$((Get-ExcelColumnName -ColumnNumber ($SumColumn - 1)).ColumnName)$SumRow"]
     Add-ExcelTable -Range $Range -TableName 'Summary' @ETParams
     # Auto fit the columns and correct the width of those that should be a fixed size
@@ -8337,7 +8337,10 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
 
                 $DetailColumn = 1
                 foreach ($Policy in ($PolicyGroup.Group | Sort-Object -Property Name)) {
-                    $DetailHash["$($Policy.Id)-$($Policy.Name)"] = "'$WorksheetName'!A$($DetailRow + 1)"
+                    if (@($Policy.Settings).Count -gt 0) {
+                        # A policy without settings has no row: its id is not linked (the next row belongs to another policy)
+                        $DetailHash["$($Policy.Id)-$($Policy.Name)"] = "'$WorksheetName'!A$($DetailRow + 1)"
+                    }
                     Write-Log -Message "  [$($Policy.Name)]"
                     foreach ($Setting in $Policy.Settings) {
                         $DetailRow++
@@ -8456,7 +8459,10 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                 $DetailColumn = 1
                 foreach ($Policy in ($PolicyGroup.Group | Sort-Object -Property Name)) {
                     Write-Log -Message "  [$($Policy.Name)]"
-                    $DetailHash["$($Policy.Id)-$($Policy.Name)"] = "'$WorksheetName'!A$($DetailRow + 1)"
+                    if (@($Policy.Settings).Count -gt 0) {
+                        # A policy without settings has no row: its id is not linked (the next row belongs to another policy)
+                        $DetailHash["$($Policy.Id)-$($Policy.Name)"] = "'$WorksheetName'!A$($DetailRow + 1)"
+                    }
                     foreach ($Setting in $Policy.Settings) {
                         $DetailRow++
                         $DetailColumn = 1
@@ -8540,7 +8546,10 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                 $DetailColumn = 1
                 foreach ($Policy in ($PolicyGroup.Group | Sort-Object -Property Name)) {
                     Write-Log -Message "  [$($Policy.Name)]"
-                    $DetailHash["$($Policy.Id)-$($Policy.Name)"] = "'$WorksheetName'!A$($DetailRow + 1)"
+                    if (@($Policy.Settings).Count -gt 0) {
+                        # A policy without settings has no row: its id is not linked (the next row belongs to another policy)
+                        $DetailHash["$($Policy.Id)-$($Policy.Name)"] = "'$WorksheetName'!A$($DetailRow + 1)"
+                    }
                     foreach ($SettingGroup in ($Policy.Settings | Group-Object -Property ParentSettingName | Sort-Object -Property Name)) {
                         $DetailRow++
                         $DetailColumn = 1
@@ -8577,10 +8586,18 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
         }
         Remove-Variable -Name 'DefaultValueStr','ValueStr','ValueComment' -Force -EA Ignore
 
-        $ColumnList.Clear()
-        $ColumnList = $null
-        $ColumnName = (Get-ExcelColumnName -ColumnNumber ($DetailColumn - 1)).ColumnName
-        $Range = $Worksheet.Cells["A1:$($ColumnName)$DetailRow"]
+        if ($null -ne $ColumnList) {
+            # No column list when the policies of the group have no setting
+            $ColumnList.Clear()
+            $ColumnList = $null
+        }
+        # The table covers the header columns, and at least one row under the header (a group can have no setting row)
+        $ColumnCount = 0
+        foreach ($Header in $ColumnHeader) {
+            if ($null -ne $Header.Name) { $ColumnCount++ }
+        }
+        $ColumnName = (Get-ExcelColumnName -ColumnNumber $ColumnCount).ColumnName
+        $Range = $Worksheet.Cells["A1:$($ColumnName)$([Math]::Max($DetailRow, 2))"]
         Add-ExcelTable -Range $Range @ETParams
         # Conditional formatting for duplicated settings
         if ("$($ExtraDupCF.Keys)" -eq 'Address') {
@@ -8617,7 +8634,12 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
     $Worksheet = $Excel.Workbook.Worksheets["$SummaryWorksheetName"]
     for ($Row = 2; $Row -le ($Worksheet.Dimension.Rows); $Row++) {
         [String]$Id = $Worksheet.Cells["A$Row"].Text
-        $hyperlinkObj = New-Object -TypeName 'OfficeOpenXml.ExcelHyperLink' -ArgumentList @($DetailHash["$Id-$($Worksheet.Cells["B$Row"].Text)"], "$Id")
+        [String]$DetailCell = $DetailHash["$Id-$($Worksheet.Cells["B$Row"].Text)"]
+        if ($DetailCell -eq '') {
+            # Policy without settings
+            continue
+        }
+        $hyperlinkObj = [OfficeOpenXml.ExcelHyperLink]::New($DetailCell, "$Id")
         $hyperlinkObj.ToolTip = "See the detailed settings for [$($Worksheet.Cells["B$Row"].Text)]"
         $Worksheet.Cells["A$Row"].Hyperlink = $hyperlinkObj
         #Changing cell style from Normal to Hyperlink
