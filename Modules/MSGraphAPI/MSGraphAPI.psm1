@@ -7644,8 +7644,11 @@ function Export-IntunePolicyToExcel {
 .NOTES
     AUTHOR: Marc-Antoine ROBIN
     CREATION: 2026-05-19
-    VERSION: 1.0.0
+    VERSION: 1.1.0
     MODIFICATIONS:
+        2026-12-04 - Compressed long values fixed, nested values written as JSON, values starting with = kept as text, encrypted
+                     OMA-URI values hidden (-IncludeSecretValue), comments kept per setting, previous Status always kept, policy
+                     types without settings exported, detail rows matched by policy id, -SummaryWorksheetName at position 7
 
 .LINK
 
