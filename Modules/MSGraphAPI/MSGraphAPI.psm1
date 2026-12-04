@@ -7192,15 +7192,17 @@ function Get-IntunePolicy {
                                         '#microsoft.graph.groupPolicyPresentationListBox
                                         '#microsoft.graph.groupPolicyPresentationDropdownList
                                     #>
+                                    # Reset for each presentation: a list or an empty presentation kept the value and text of the previous one
+                                    $Value = $null
+                                    $ValueText = ''
                                     if ($null -ne $p.values) {
                                         # microsoft.graph.groupPolicyPresentationValueList
                                         $Value = $p.values
                                     }
                                     elseif ($null -ne $p.value) {
                                         $Value = $p.value
-                                        $ValueText = ''
                                         if ($null -ne $PossibleValues) {
-                                            $ValueText = ($PossibleValues | Where-Object -Property value -EQ $value | Select-Object -ExpandProperty displayName) -replace "^$Value\s*-\s*"
+                                            $ValueText = ($PossibleValues | Where-Object -Property value -EQ $value | Select-Object -ExpandProperty displayName) -replace "^$([Regex]::Escape("$Value"))\s*-\s*"
                                         }
                                     }
                                     [PSCustomObject]@{
@@ -7215,7 +7217,7 @@ function Get-IntunePolicy {
                                         Value             = $value
                                         ValueText         = $ValueText
                                         defaultValue      = $p.presentation.defaultItem.value
-                                        defaultValueText  = "$($p.presentation.defaultItem.displayName)" -replace "^$($p.presentation.defaultItem.value)\s*-\s*"
+                                        defaultValueText  = "$($p.presentation.defaultItem.displayName)" -replace "^$([Regex]::Escape("$($p.presentation.defaultItem.value)"))\s*-\s*"
                                         possibleValues    = $PossibleValues
                                         RegistryKey       = '' # TODO
                                         RegistryName      = '' # TODO
