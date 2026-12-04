@@ -7785,8 +7785,10 @@ function Export-IntunePolicyToExcel {
     # Even though referencing another sheet in a formatting condition works when entered manually in Excel, it doesn't not work programmatically
     #$StatusConditionFormula = 'XLOOKUP($A1, Summary!$B:$B, Summary!$E:$E, "") = "{0}"'
     # As a result we have to add an hidden column to each sheet with the corresponding policy status and use that column for the conditional formatting
-    $StatusFormula = '=FILTER(Summary[Status],Summary[Policy name] = [@[Policy name]],"") & ""'
-    $ScopeFormula = '=FILTER(Summary[Policy scope],Summary[Policy name] = [@[Policy name]],"") & ""'
+    # The policies are matched by id (hidden "Policy id" column): several policies can have the same name, and FILTER would then
+    # return several values (#SPILL! in a table)
+    $StatusFormula = '=FILTER(Summary[Status],Summary[Policy id] = [@[Policy id]],"") & ""'
+    $ScopeFormula = '=FILTER(Summary[Policy scope],Summary[Policy id] = [@[Policy id]],"") & ""'
     $DetailToBeRemovedCF = @{
         RuleType        = 'Expression'
         ForegroundColor = $NoTargetedCF.ForegroundColor
@@ -8324,7 +8326,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         @{Name = 'Registry name'; Width = 50 },
                         @{Name = 'Uri'; Width = 70 },
                         @{Name = 'Comment'; Width = 50 },
-                        @{Name = 'Policy status'; Width = 20 }
+                        @{Name = 'Policy status'; Width = 20 },
+                        @{Name = 'Policy id'; Width = 36 }
                     ))
 
                 foreach ($Header in $ColumnHeader) {
@@ -8402,7 +8405,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = "$($Setting.RegistryName)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = "$($Setting.settingUri)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; Hyperlink = "$($Setting.infoUrl)" },
                                 @{Content = "$($PrevCommentHash["$($Policy.Name)|$SettingPath|$SettingName"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
-                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
+                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
+                                @{Content = "$($Policy.id)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
                             if ($null -eq $ColumnItem.HorizontalAlignment) { continue }
@@ -8445,7 +8449,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         @{Name = 'Value'; Width = 70 },
                         @{Name = 'Uri'; Width = 100 },
                         @{Name = 'Comment'; Width = 70 },
-                        @{Name = 'Policy status'; Width = 20 }
+                        @{Name = 'Policy status'; Width = 20 },
+                        @{Name = 'Policy id'; Width = 36 }
                     ))
 
                 foreach ($Header in $ColumnHeader) {
@@ -8490,7 +8495,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = $ValueStr; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true; Comment = "$ValueComment" },
                                 @{Content = "$($Setting.settingUri)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false; HyperLink = "$($Setting.infoUrl)" },
                                 @{Content = "$($PrevCommentHash["$($Policy.Name)||$($Setting.Name)"])"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $true },
-                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
+                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
+                                @{Content = "$($Policy.id)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
                             if ($null -eq $ColumnItem.HorizontalAlignment) { continue }
@@ -8533,7 +8539,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                         @{Name = 'Protocol'; Width = 12 },
                         @{Name = 'File Path'; Width = 50 },
                         @{Name = 'Description'; Width = 50 },
-                        @{Name = 'Policy status'; Width = 20 }
+                        @{Name = 'Policy status'; Width = 20 },
+                        @{Name = 'Policy id'; Width = 36 }
                     ))
 
                 foreach ($Header in $ColumnHeader) {
@@ -8570,7 +8577,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
                                 @{Content = $SettingHash.Protocol.Value; HorizontalAlignment = 'Center'; FontSize = 10; WrapText = $false },
                                 @{Content = $SettingHash.'File Path'.Value; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
                                 @{Content = $SettingHash.Description.Value; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
-                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
+                                @{Content = $StatusFormula; Formula = $true; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false },
+                                @{Content = "$($Policy.id)"; HorizontalAlignment = 'Left'; FontSize = 10; WrapText = $false }
                             ))
                         foreach ($ColumnItem in $ColumnList) {
                             New-RowItem -Worksheet $Worksheet -row $DetailRow -Column $DetailColumn @ColumnItem
@@ -8606,11 +8614,13 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
         else {
             Add-ConditionalFormatting -Worksheet $Worksheet @ExtraDupCF # Custom duplicated formula
         }
-        # Conditional formatting to reflect the policies' status on the settings rows
-        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailToBeRemovedCF -ConditionValue ('${0}1 = "{1}"' -f $ColumnName, $ToBeRemovedCF.ConditionValue)
-        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailToBeReviewedCF -ConditionValue ('${0}1 = "{1}"' -f $ColumnName, $ToBeReviewedCF.ConditionValue)
-        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailTestCF -ConditionValue ('${0}1 = "{1}"' -f $ColumnName, $TestPolicyCF.ConditionValue)
-        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailProdCF -ConditionValue ('${0}1 = "{1}"' -f $ColumnName, $ProdPolicyCF.ConditionValue)
+        # Conditional formatting to reflect the policies' status on the settings rows (the empty header entries are not in .Name)
+        $StatusColumnIndex = $ColumnHeader.Name.IndexOf('Policy status') + 1
+        $StatusColumnName = (Get-ExcelColumnName -ColumnNumber $StatusColumnIndex).ColumnName
+        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailToBeRemovedCF -ConditionValue ('${0}1 = "{1}"' -f $StatusColumnName, $ToBeRemovedCF.ConditionValue)
+        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailToBeReviewedCF -ConditionValue ('${0}1 = "{1}"' -f $StatusColumnName, $ToBeReviewedCF.ConditionValue)
+        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailTestCF -ConditionValue ('${0}1 = "{1}"' -f $StatusColumnName, $TestPolicyCF.ConditionValue)
+        Add-ConditionalFormatting -Address ('A:{0}' -f $ColumnName) -Worksheet $Worksheet @DetailProdCF -ConditionValue ('${0}1 = "{1}"' -f $StatusColumnName, $ProdPolicyCF.ConditionValue)
         # Auto fit the columns with a minimum size
         $Index = 1
         foreach ($Column in $ColumnHeader) {
@@ -8622,7 +8632,8 @@ Expand-ByteArray -ByteArray ([byte[]]((Get-Clipboard).Split('] ')[-1].Split(',')
             $Index++
         }
         #$Worksheet.Column(($DetailColumn - 1)).Hidden = $true # Hide the last "Policy status" column (used for conditional formatting only)
-        $Worksheet.Column(($ColumnHeader.Name.IndexOf('Policy status') + 1)).Hidden = $true # Hide the "Policy status" column (used for conditional formatting only)
+        $Worksheet.Column($StatusColumnIndex).Hidden = $true # Hide the "Policy status" column (used for conditional formatting only)
+        $Worksheet.Column(($ColumnHeader.Name.IndexOf('Policy id') + 1)).Hidden = $true # Hide the "Policy id" column (used by the formulas only)
         $ColumnHeader.Clear()
         Remove-Variable -Name 'ColumnHeader','Worksheet','Range' -Force -EA Ignore
         $MemoryUsage = [Math]::Round(([System.GC]::GetTotalMemory($false) / 1MB), 2)
