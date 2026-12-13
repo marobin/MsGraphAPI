@@ -277,11 +277,16 @@ Describe 'Import-IntuneGPAnalyticsReport' {
         }
     }
 
-    It '-ChangedOnly -WhatIf: only the unchanged GPO is returned and nothing is written' {
+    It '-ChangedOnly -WhatIf: returns what the real run would do (To upload, To replace, Unchanged) and nothing is written' {
         $Result = Get-ChildItem -LiteralPath $Folder -Filter '*.xml' -File | Where-Object -Property Name -NE 'Bad.xml' | Import-IntuneGPAnalyticsReport -GroupPolicyObject $GPOInScope -ChangedOnly -WhatIf
-        $Result.GPOName | Should -Be 'GPO A'
-        $Result.Action | Should -Be 'Unchanged'
-        $Result.ReportId | Should -Be 'ra'
+        $Result.Count | Should -Be 3
+        $Result.GPOName | Should -Not -Contain 'GPO A copy'
+        ($Result | Where-Object -Property GPOName -EQ 'GPO A').Action | Should -Be 'Unchanged'
+        ($Result | Where-Object -Property GPOName -EQ 'GPO A').ReportId | Should -Be 'ra'
+        ($Result | Where-Object -Property GPOName -EQ 'GPO B').Action | Should -Be 'To replace'
+        ($Result | Where-Object -Property GPOName -EQ 'GPO B').ReportId | Should -Be 'rb'
+        ($Result | Where-Object -Property GPOName -EQ 'GPO C').Action | Should -Be 'To upload'
+        ($Result | Where-Object -Property GPOName -EQ 'GPO C').ReportId | Should -Be ''
         Should -Invoke -ModuleName MSGraphAPI -CommandName Invoke-MgGraphRequestSingle -Times 1 -Exactly
         Should -Invoke -ModuleName MSGraphAPI -CommandName Invoke-MgGraphRequestSingle -Times 0 -Exactly -ParameterFilter { $Method -in 'POST', 'DELETE' }
     }
@@ -320,8 +325,11 @@ Describe 'Import-IntuneGPAnalyticsReport' {
 
     It '-GroupPolicyObjectId keeps every GPO with that id' {
         $Result = Import-IntuneGPAnalyticsReport -Path $FileA.FullName, $FileA2.FullName, $FileB.FullName -GroupPolicyObjectId '{11111111-1111-1111-1111-111111111111}' -WhatIf -Replace
-        # WhatIf: nothing uploaded, nothing returned; ShouldProcess was asked for both GPOs of that id only
-        $Result | Should -BeNullOrEmpty
+        # WhatIf: both GPOs of that id are returned (A has a report to replace, A2 has none), B is skipped, nothing is written
+        $Result.GPOName | Should -Be @('GPO A', 'GPO A copy')
+        $Result.Action | Should -Be @('To replace', 'To upload')
+        $Result[0].ReportId | Should -Be 'ra'
+        Should -Invoke -ModuleName MSGraphAPI -CommandName Invoke-MgGraphRequestSingle -Times 0 -Exactly -ParameterFilter { $Method -in 'POST', 'DELETE' }
         $Verbose = Import-IntuneGPAnalyticsReport -Path $FileA.FullName, $FileA2.FullName, $FileB.FullName -GroupPolicyObjectId '11111111-1111-1111-1111-111111111111' -WhatIf -Verbose 4>&1
         ($Verbose | Where-Object { "$_" -like '*Skipping*' }).Count | Should -Be 1
     }

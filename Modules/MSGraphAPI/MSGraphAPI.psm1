@@ -7680,6 +7680,8 @@ function Import-IntuneGPAnalyticsReport {
 
     Returns one object per file: Path, GPOName, GroupPolicyObjectId (Active Directory id), Domain, OuDistinguishedName,
     Action (Uploaded, Replaced, Unchanged, Failed), ReportId.
+    With -WhatIf, the reports that would be uploaded are returned too, with Action = To upload or To replace (ReportId: the
+    existing report that would be replaced), so a dry run shows what the real run would do.
 
 .PARAMETER Path
     Path of the GPO xml reports (alias FullName).
@@ -7720,11 +7722,12 @@ Upload only the reports that changed since the previous export (scheduled runboo
 .NOTES
     AUTHOR: Marc-Antoine ROBIN
     CREATION: 2026-12-08
-    VERSION: 1.2.0
+    VERSION: 1.3.0
     MODIFICATIONS:
         2026-12-09: -ChangedOnly to upload only the new or changed reports; Action in the output
         2026-12-13: -GroupPolicyObject to match the GPOs by domain, id and name (GPO ids can be duplicated in a domain)
         2026-12-13: ported from MSGraphAPI 2.0.0 to v1 (1.29.0)
+        2026-12-13: -WhatIf returns the reports that would be uploaded (Action To upload / To replace)
 
 .LINK
     https://learn.microsoft.com/en-us/graph/api/intune-gpanalyticsservice-grouppolicymigrationreport-createmigrationreport?view=graph-rest-beta
@@ -7837,9 +7840,17 @@ Upload only the reports that changed since the previous export (scheduled runboo
                     continue
                 }
             }
-            if (-not $PSCmdlet.ShouldProcess("$($File.GPOName) ($($File.Domain))", 'Upload the GPO report to Group Policy analytics')) { continue }
+            [Bool]$ReplaceExisting = ($null -ne $Existing) -and ($Replace.IsPresent -or $ChangedOnly.IsPresent)
+            if (-not $PSCmdlet.ShouldProcess("$($File.GPOName) ($($File.Domain))", 'Upload the GPO report to Group Policy analytics')) {
+                # -WhatIf: return what the real run would do (a declined -Confirm returns nothing)
+                if ($WhatIfPreference) {
+                    $File.Action = if ($ReplaceExisting) { 'To replace' } else { 'To upload' }
+                    $File | Select-Object -Property *, @{Label = 'ReportId'; Expression = { if ($ReplaceExisting) { ($Existing | ForEach-Object -Process { "$($_.id)" }) -join ', ' } else { '' } } }
+                }
+                continue
+            }
             # Replace: delete the existing reports of the GPO first
-            if (($null -ne $Existing) -and ($Replace.IsPresent -or $ChangedOnly.IsPresent)) {
+            if ($ReplaceExisting) {
                 $File.Action = 'Replaced'
                 foreach ($Report in $Existing) {
                     try {
