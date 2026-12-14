@@ -2131,8 +2131,14 @@ Execute 4 queries at the same time:
                                                 headers = @{}
                                             }
                                             if ($Method -in ('PATCH', 'POST', 'PUT')) {
-                                                $req.body = $Body
-                                                $req.headers.'Content-Type' = 'application/json'
+                                                if (($null -ne $Body) -and ("$Body".Trim() -ne '')) {
+                                                    $req.body = $Body
+                                                    $req.headers.'Content-Type' = 'application/json'
+                                                }
+                                                else {
+                                                    $req.Remove('body')
+                                                    $req.Remove('headers')
+                                                }
                                             }
                                             if ($Advanced -contains 'ConsistencyLevel') {
                                                 $req.headers.ConsistencyLevel = 'eventual'
