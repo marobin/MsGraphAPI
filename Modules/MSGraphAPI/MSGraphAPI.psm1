@@ -6205,7 +6205,7 @@ function Get-IntunePolicyPlatformAndType {
         [String]$PlatformName = $(
             switch -Regex ($odataType) {
                 'androidWorkProfile' { 'Android Work Profile'; break }
-                'androidDeviceOwner' { 'Android Enterprise'; break }
+                'androidDeviceOwner|androidEnterprise' { 'Android Enterprise'; break }
                 'android' { 'Android'; break }
                 'macOS|mac' { 'macOS'; break }
                 'ios|iPad|iPhone' { 'iOS/iPadOS'; break }
