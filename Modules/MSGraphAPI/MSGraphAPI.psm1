@@ -1523,6 +1523,9 @@ TargetWorkloadId : Microsoft.DirectoryServices
                     elseif ((([uint32]$response.'@odata.count') -lt $ResultObjectCount)) {
                         New-Variable -Name '_GraphAPICount' -Value $ResultObjectCount -Force -Scope Global -EA Ignore
                     }
+                    elseif (($Method -eq 'GET') -and ([uint32]$Global:_GraphAPICount) -eq 0) {
+                        New-Variable -Name '_GraphAPICount' -Value $ResultObjectCount -Force -Scope Global -EA Ignore
+                    }
 
                     # Check for next page
                     if (($response.PSObject.Properties.Name -contains '@odata.nextLink') -and ("$($response.'@odata.nextLink')".Trim() -ne '')) {
@@ -1692,7 +1695,6 @@ TargetWorkloadId : Microsoft.DirectoryServices
         Write-Log -Message "[$InvocationName] Request failed after $($MaxRetry) retries. Aborting." -Type Error
         throw "Request failed after $($MaxRetry) retries. $httpErrorDesc" # Re-throw the exception after max retries
     }
-
     end {
         # End function and report memory usage
         $MemoryUsage = [Math]::Round(([System.GC]::GetTotalMemory($false) / 1MB), 2)
