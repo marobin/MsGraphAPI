@@ -1157,7 +1157,7 @@ TargetWorkloadId : Microsoft.DirectoryServices
 .NOTES
     AUTHOR: Tbone Granheden / Marc-Antoine ROBIN
     CREATION:
-    VERSION: 1.4.1
+    VERSION: 1.4.2
     MODIFICATIONS:
         - 2025-09-22 - Marc-Antoine ROBIN - Code cleanup, added the Write-Log function
         - 2026-01-29 - Marc-Antoine ROBIN
@@ -1175,6 +1175,8 @@ TargetWorkloadId : Microsoft.DirectoryServices
             Add automatic OutputFilePath if required but not specified
         - 2026-06-08 - Marc-Antoine ROBIN
             Add delta query capability
+        - 2026-12-13 - Marc-Antoine ROBIN
+            Quotes in Filter are no longer collapsed (OData escapes a quote by doubling it), hashtable filter values are escaped
 
     TODO: Add the same capabilities as Invoke-MgGraphRequest
         InferOutputFileName
@@ -1358,15 +1360,16 @@ TargetWorkloadId : Microsoft.DirectoryServices
                 # Add filters if specified
                 if ($null -ne $PSBoundParameters['Filter']) {
                     if ($Filter -is [string]) {
-                        [void]$queryParams.Add("`$filter=$([System.Web.HttpUtility]::UrlEncode("$($Filter -replace "'+","'")"))")
+                        # The filter is sent as is: a quote inside a value must already be doubled ('') as OData requires
+                        [void]$queryParams.Add("`$filter=$([System.Web.HttpUtility]::UrlEncode("$Filter"))")
                     }
                     elseif ($Filter -is [hashtable]) {
                         $filterParts = $(
                             foreach ($key in $Filter.Keys) {
-                                "$key eq '$($Filter[$key])'"
+                                "$key eq '$("$($Filter[$key])".Replace("'", "''"))'"
                             }
                         )
-                        $filterStr = $filterParts -join ' and ' -replace "'+", "'"
+                        $filterStr = $filterParts -join ' and '
                         [void]$queryParams.Add("`$filter=$([System.Web.HttpUtility]::UrlEncode("$filterStr"))")
                     }
                 }
@@ -1518,6 +1521,9 @@ TargetWorkloadId : Microsoft.DirectoryServices
                         New-Variable -Name '_GraphAPICount' -Value $response.'@odata.count' -Force -Scope Global -EA Ignore
                     }
                     elseif ((([uint32]$response.'@odata.count') -lt $ResultObjectCount)) {
+                        New-Variable -Name '_GraphAPICount' -Value $ResultObjectCount -Force -Scope Global -EA Ignore
+                    }
+                    elseif (($Method -eq 'GET') -and ([uint32]$Global:_GraphAPICount) -eq 0) {
                         New-Variable -Name '_GraphAPICount' -Value $ResultObjectCount -Force -Scope Global -EA Ignore
                     }
 
@@ -1689,7 +1695,6 @@ TargetWorkloadId : Microsoft.DirectoryServices
         Write-Log -Message "[$InvocationName] Request failed after $($MaxRetry) retries. Aborting." -Type Error
         throw "Request failed after $($MaxRetry) retries. $httpErrorDesc" # Re-throw the exception after max retries
     }
-
     end {
         # End function and report memory usage
         $MemoryUsage = [Math]::Round(([System.GC]::GetTotalMemory($false) / 1MB), 2)
@@ -2128,8 +2133,14 @@ Execute 4 queries at the same time:
                                                 headers = @{}
                                             }
                                             if ($Method -in ('PATCH', 'POST', 'PUT')) {
-                                                $req.body = $Body
-                                                $req.headers.'Content-Type' = 'application/json'
+                                                if (($null -ne $Body) -and ("$Body".Trim() -ne '')) {
+                                                    $req.body = $Body
+                                                    $req.headers.'Content-Type' = 'application/json'
+                                                }
+                                                else {
+                                                    $req.Remove('body')
+                                                    $req.Remove('headers')
+                                                }
                                             }
                                             if ($Advanced -contains 'ConsistencyLevel') {
                                                 $req.headers.ConsistencyLevel = 'eventual'
@@ -6202,7 +6213,7 @@ function Get-IntunePolicyPlatformAndType {
         [String]$PlatformName = $(
             switch -Regex ($odataType) {
                 'androidWorkProfile' { 'Android Work Profile'; break }
-                'androidDeviceOwner' { 'Android Enterprise'; break }
+                'androidDeviceOwner|androidEnterprise' { 'Android Enterprise'; break }
                 'android' { 'Android'; break }
                 'macOS|mac' { 'macOS'; break }
                 'ios|iPad|iPhone' { 'iOS/iPadOS'; break }
@@ -6749,7 +6760,7 @@ function Get-IntunePolicy {
         - technologies
         - id
         - settings: List of the settings configured in the policy
-                DefinitionId        = Definition id of the setting
+                DefinitionId        = Definition id of the setting (Administrative templates: id of the group policy definition)
                 Type                = Type of the setting
                 SettingPath         = Setting path as shown in the portal
                 Templateid          = id of the policy template
@@ -6764,6 +6775,8 @@ function Get-IntunePolicy {
                 possibleValues      = Possible values of the setting (raw value, display name)
                 RegistryKey         = Registry key associated with the setting, if any
                 RegistryName        = Registry value name associated with the setting, if any
+                ADMX                = Administrative templates: admx file of the policy (found with -ADMXDefinition)
+                PolicyId            = Administrative templates: id (name) of the policy in the admx file (found with -ADMXDefinition)
                 infoUrl             = Link to the setting's documentation
                 settingUri          = OMA-URI linked to the setting
                 applicability       = Setting's applicability information
@@ -6775,8 +6788,8 @@ function Get-IntunePolicy {
                 FilterType     = Filter type (Include/Exclude)
                 FilterName     = Name of the filter
 
-.PARAMETER id
-    Id of the policy.
+.PARAMETER Policyid
+    Ids of the policies (alias id). When omitted, the policies of the specified platforms are returned.
 
 .PARAMETER Platform
     Policy target platform (Windows, android, iOS, macOS, Linux)
@@ -6784,14 +6797,39 @@ function Get-IntunePolicy {
 .PARAMETER Assignment
     Add the policy assignments to the result.
 
-.EXAMPLE
-    PS C:\>
+.PARAMETER ADMXDefinition
+    Admx policies and elements returned by Get-ADMXContent (ADMXHelper.ps1 of the ActiveDirectory repository).
+    They fill the RegistryKey, RegistryName, ADMX and PolicyId of the Administrative templates settings: Graph returns
+    neither the registry information nor the content of the uploaded (custom) admx files.
+    A policy is found by its category path and display name, an element by its label (else the only element of its type).
+    Pass the admx of the local store and the custom admx files (for example the _PolicyDefinitions folder saved by Export-GPO.ps1).
 
+.EXAMPLE
+Get every Windows and macOS policy.
+
+    PS C:\> Get-IntunePolicy -Platform Windows, macOS
+
+.EXAMPLE
+Get the Windows policies with the registry keys of the Administrative templates settings (local and custom admx files).
+
+    PS C:\> . .\ADMXHelper.ps1
+    PS C:\> $ADMX = @(Get-ADMXContent) + @(Get-ADMXContent -Path 'C:\Temp\GPOExport\contoso.com\_PolicyDefinitions')
+    PS C:\> Get-IntunePolicy -Platform Windows -ADMXDefinition $ADMX
+
+.EXAMPLE
+Get 2 policies with their assignments.
+
+    PS C:\> Get-IntunePolicy -Policyid '6ebc8eba-96a0-4ebf-b934-e69ed44068d0', '0c5e1f3a-3d0f-4a7c-9b1e-2f6a8d4c5b7e' -Assignment
 .NOTES
     AUTHOR: Marc-Antoine ROBIN
     CREATION: 2025-09-30
-    VERSION: 1.0.0
+    VERSION: 1.1.0
     MODIFICATIONS:
+        2026-12-13 - M-A ROBIN: ported from MSGraphAPI 2.0.0 (Export-IntuneSettingTable, GPO to Intune migration):
+            Administrative templates: DefinitionId is the definition id (it was the category id),
+            new ADMXDefinition parameter to fill RegistryKey, RegistryName, ADMX and PolicyId,
+            a single presentation value is now fetched, the value and text are reset for each presentation,
+            IsEncrypted on the custom (OMA-URI) settings
 
 .LINK
 
@@ -6800,6 +6838,7 @@ function Get-IntunePolicy {
 
 
     [CmdletBinding()]
+    [OutputType([PSCustomObject])]
     param (
         [Parameter(Position = 0, ValueFromPipelineByPropertyName = $true)]
         [Alias('id')]
@@ -6809,14 +6848,42 @@ function Get-IntunePolicy {
         [ValidateSet('Windows', 'android', 'iOS', 'macOS', 'Linux')]
         [String[]]$Platform,
 
-        [Switch]$Assignment
+        [Switch]$Assignment,
+
+        [PSObject[]]$ADMXDefinition
     )
 
     begin {
         $InvocationName = $MyInvocation.InvocationName
 
-        $OmaPlainTextValueAuthorized = (Get-MgContext).Scopes -contains 'DeviceManagementConfiguration.ReadWrite.All'
-        $RBACAuthorized = (Get-MgContext).Scopes -match 'DeviceManagementRBAC'
+        # Index of the admx policies (category path\display name) and of their elements (admx|policy id), lower case keys
+        $ADMXIndex = @{ Policy = @{}; Element = @{} }
+        foreach ($ADMXItem in $ADMXDefinition) {
+            if ($ADMXItem.Type -eq 'policy') {
+                [String]$IndexKey = "$("$($ADMXItem.ParentCategory)".Trim('\'))\$($ADMXItem.DisplayName)".ToLower()
+                if (-not $ADMXIndex.Policy.ContainsKey($IndexKey)) { $ADMXIndex.Policy[$IndexKey] = [System.Collections.Generic.List[Object]]::New() }
+                $ADMXIndex.Policy[$IndexKey].Add($ADMXItem)
+            }
+            elseif ("$($ADMXItem.Type)" -notmatch '^(enabled|disabled)List') {
+                [String]$IndexKey = "$($ADMXItem.ADMX)|$($ADMXItem.Name)".ToLower()
+                if (-not $ADMXIndex.Element.ContainsKey($IndexKey)) { $ADMXIndex.Element[$IndexKey] = [System.Collections.Generic.List[Object]]::New() }
+                $ADMXIndex.Element[$IndexKey].Add($ADMXItem)
+            }
+        }
+        # Admx element type of each Graph presentation type (used when the label does not match)
+        $PresentationTypeMap = @{
+            groupPolicyPresentationTextBox            = 'textBox'
+            groupPolicyPresentationDecimalTextBox     = 'decimalTextBox'
+            groupPolicyPresentationLongDecimalTextBox = 'decimalTextBox'
+            groupPolicyPresentationCheckBox           = 'checkBox'
+            groupPolicyPresentationListBox            = 'listBox'
+            groupPolicyPresentationDropdownList       = 'dropdownList'
+            groupPolicyPresentationMultiTextBox       = 'multiTextBox'
+        }
+
+        [String[]]$Scopes = (Get-MgContext).Scopes
+        $OmaPlainTextValueAuthorized = $Scopes -contains 'DeviceManagementConfiguration.ReadWrite.All'
+        $RBACAuthorized = $Scopes -match 'DeviceManagementRBAC'
         if ($RBACAuthorized -eq $false) {
             Write-Warning -Message "[$InvocationName] You are not authorized to list Intune RBAC roles (missing DeviceManagementRBAC.Read.All)"
         }
@@ -6827,17 +6894,18 @@ function Get-IntunePolicy {
             $Platform = 'Windows', 'android', 'iOS', 'macOS'
         }
         $TextInfo = (Get-Culture).TextInfo
-        if ((Get-MgContext).scopes | Where-Object { $_ -like 'DeviceManagementManagedDevices.Read*' }) {
+        if ($Scopes | Where-Object { $_ -like 'DeviceManagementManagedDevices.Read*' }) {
             $null = Invoke-MgGraphRequestSingle -Resource 'deviceManagement/managedDevices' -Select id -Advanced Count -EA Stop -Verbose:$false
             $AllDevicesCount = $_GraphAPICount # Intune devices count (the variable $_GraphAPICount is created by Invoke-MgGraphRequestSingle to hold @odata.count)
         }
-        elseif ((Get-MgContext).scopes | Where-Object { $_ -like 'device.Read*' }) {
+        elseif ($Scopes | Where-Object { $_ -like 'device.Read*' }) {
             Write-Warning -Message "[$InvocationName] Could not get the Intune device count due to a lack of permission (DeviceManagementManagedDevices.Read.All), defaulting to retrieve the Entra device count"
             $AllDevicesCount = Invoke-MgGraphRequestSingle -Resource 'devices/$count' -Advanced ConsistencyLevel -ErrorAction Stop -Verbose:$false # Entra ID devices count
         }
         else {
             throw "[$InvocationName] Failed to get the devices count"
         }
+        Remove-Variable -Name Scopes -Force -EA Ignore
         $AllUsersCount = Invoke-MgGraphRequestSingle -Resource 'users/$count' -Advanced ConsistencyLevel -EA SilentlyContinue -Verbose:$false # Users count
     }
     process {
@@ -6983,7 +7051,9 @@ function Get-IntunePolicy {
                     }
                 }
             }
-        if ($ADMXPresValue.keys.count -gt 0) {
+        # @().Count: with a single presentation value, .keys.count was 0 and the values were not fetched
+        $ADMXPresentationValueList = @{}
+        if (@($ADMXPresValue).Count -gt 0) {
             Start-Sleep -Seconds 5
             Write-Verbose -Message "[$InvocationName] Fetching $($ADMXPresValue.count) policy presentation value"
             # This endpoint is prown to throttling, hence the 2.5 seconds wait between each batch
@@ -7040,6 +7110,7 @@ function Get-IntunePolicy {
                                     Name              = $Setting.displayName
                                     Enabled           = $true
                                     Value             = $value
+                                    IsEncrypted       = [Bool]$Setting.isEncrypted
                                     infoUrl           = "$infoUrl"
                                     settingUri        = $Setting.omaUri
                                     applicability     = [PSCustomObject]@{
@@ -7152,9 +7223,19 @@ function Get-IntunePolicy {
                                     Where-Object -Property classType -EQ $Setting.definition.classType |
                                     Select-Object -ExpandProperty categoryPath -First 1
                             }
+                            # Admx policy of the setting (-ADMXDefinition): same category path and display name, the class of the setting wins
+                            $ADMXPolicy = $null
+                            $ADMXElementList = $null
+                            $ADMXCandidateList = $ADMXIndex.Policy["$("$SettingPath".Trim('\'))\$($Setting.definition.displayName)".ToLower()]
+                            if ($null -ne $ADMXCandidateList) {
+                                [String]$ADMXClass = if ($Setting.definition.classType -eq 'user') { 'User' } else { 'Computer' }
+                                $ADMXPolicy = $ADMXCandidateList.Where({ $_.Class -in ($ADMXClass, 'Computer and User') }, 'First')[0]
+                                if ($null -eq $ADMXPolicy) { $ADMXPolicy = $ADMXCandidateList[0] }
+                                $ADMXElementList = $ADMXIndex.Element["$($ADMXPolicy.ADMX)|$($ADMXPolicy.Name)".ToLower()]
+                            }
                             if (($ADMXPresentation | Measure-Object).Count -eq 0) {
                                 [PSCustomObject]@{
-                                    DefinitionId      = $Setting.definition.groupPolicyCategoryId
+                                    DefinitionId      = $Setting.definition.id
                                     Type              = $Setting.definition.policyType
                                     SettingPath       = "$SettingPath".Trim('\')
                                     id                = $Setting.id
@@ -7167,8 +7248,10 @@ function Get-IntunePolicy {
                                     defaultValue      = $null
                                     defaultValueText  = ''
                                     possibleValues    = $null
-                                    RegistryKey       = '' # TODO
-                                    RegistryName      = '' # TODO
+                                    RegistryKey       = "$($ADMXPolicy.RegistryKey)"
+                                    RegistryName      = "$($ADMXPolicy.ValueName)"
+                                    ADMX              = "$($ADMXPolicy.ADMX)"
+                                    PolicyId          = "$($ADMXPolicy.Name)"
                                     applicability     = [PSCustomObject]@{
                                         SupportedOn = $Setting.definition.supportedOn
                                     }
@@ -7191,19 +7274,33 @@ function Get-IntunePolicy {
                                         '#microsoft.graph.groupPolicyPresentationListBox
                                         '#microsoft.graph.groupPolicyPresentationDropdownList
                                     #>
+                                    # Reset for each presentation: a list or an empty presentation kept the value and text of the previous one
+                                    $Value = $null
+                                    $ValueText = ''
                                     if ($null -ne $p.values) {
                                         # microsoft.graph.groupPolicyPresentationValueList
                                         $Value = $p.values
                                     }
                                     elseif ($null -ne $p.value) {
                                         $Value = $p.value
-                                        $ValueText = ''
                                         if ($null -ne $PossibleValues) {
-                                            $ValueText = ($PossibleValues | Where-Object -Property value -EQ $value | Select-Object -ExpandProperty displayName) -replace "^$Value\s*-\s*"
+                                            $ValueText = ($PossibleValues | Where-Object -Property value -EQ $value | Select-Object -ExpandProperty displayName) -replace "^$([Regex]::Escape("$Value"))\s*-\s*"
                                         }
                                     }
+                                    # Admx element of the presentation: same label, else the only element of the same type
+                                    $ADMXElement = $null
+                                    if ($null -ne $ADMXElementList) {
+                                        [String]$PresentationLabel = "$($p.presentation.label)".Trim().TrimEnd(':. ')
+                                        $ADMXElement = $ADMXElementList.Where({ "$($_.Label)".Trim().TrimEnd(':. ') -eq $PresentationLabel }, 'First')[0]
+                                        if ($null -eq $ADMXElement) {
+                                            [String]$ADMXElementType = $PresentationTypeMap["$($p.presentation.'@odata.type')".Split('.')[-1]]
+                                            $ADMXTypeList = $ADMXElementList.Where({ $_.Type -eq $ADMXElementType })
+                                            if ($ADMXTypeList.Count -eq 1) { $ADMXElement = $ADMXTypeList[0] }
+                                        }
+                                    }
+                                    if ($null -eq $ADMXElement) { $ADMXElement = $ADMXPolicy }
                                     [PSCustomObject]@{
-                                        DefinitionId      = $Setting.definition.groupPolicyCategoryId
+                                        DefinitionId      = $Setting.definition.id
                                         Type              = $Setting.definition.policyType
                                         SettingPath       = "$SettingPath".Trim('\')
                                         id                = $Setting.id
@@ -7214,10 +7311,12 @@ function Get-IntunePolicy {
                                         Value             = $value
                                         ValueText         = $ValueText
                                         defaultValue      = $p.presentation.defaultItem.value
-                                        defaultValueText  = "$($p.presentation.defaultItem.displayName)" -replace "^$($p.presentation.defaultItem.value)\s*-\s*"
+                                        defaultValueText  = "$($p.presentation.defaultItem.displayName)" -replace "^$([Regex]::Escape("$($p.presentation.defaultItem.value)"))\s*-\s*"
                                         possibleValues    = $PossibleValues
-                                        RegistryKey       = '' # TODO
-                                        RegistryName      = '' # TODO
+                                        RegistryKey       = "$($ADMXElement.RegistryKey)"
+                                        RegistryName      = "$($ADMXElement.ValueName)"
+                                        ADMX              = "$($ADMXPolicy.ADMX)"
+                                        PolicyId          = "$($ADMXPolicy.Name)"
                                         applicability     = [PSCustomObject]@{
                                             SupportedOn = $Setting.definition.supportedOn
                                         }
@@ -7306,6 +7405,491 @@ function Get-IntunePolicy {
     }
     end {
         $PSDefaultParameterValues.Clear()
+    }
+}
+
+
+function Export-IntuneSettingTable {
+    <#
+.SYNOPSIS
+    Export the settings and assignments of Intune policies to csv tables.
+
+.DESCRIPTION
+    Export the policies returned by Get-IntunePolicy to two csv files, one row per setting and one row per assignment,
+    to be loaded in Power BI or compared with the GPO settings (Compare-GPOIntuneSetting.ps1 of the ActiveDirectory repository).
+
+    IntuneSettings.csv:
+        PolicyId, PolicyName, PolicyType, Platform, Resource, IsTargeted = policy columns (IsTargeted is N/A without assignments)
+        SettingRowId = <policy id>|<setting index in the policy>
+        DefinitionId, SettingType, SettingPath, TemplateId, Scope, ParentSettingName, Name, Enabled = setting columns
+        Value = raw value (lists: one value per line, objects: compressed json), ValueText = text of the value
+        RegistryKey, RegistryName, ADMX, ADMXPolicyId = registry information (Administrative templates: Get-IntunePolicy -ADMXDefinition)
+        SettingUri, InfoUrl
+
+    IntuneAssignments.csv:
+        PolicyId, PolicyName, Action, TargetType, Target, TargetId, FilterType, Filter, MemberCount
+
+.PARAMETER InputObject
+    Policies returned by Get-IntunePolicy (use -Assignment to get the assignments).
+
+.PARAMETER Destination
+    Folder of the csv files. It is created when missing; existing files are replaced.
+
+.PARAMETER Delimiter
+    Csv delimiter. Default is: ,
+
+.EXAMPLE
+    PS C:\> Get-IntunePolicy -Platform Windows -Assignment | Export-IntuneSettingTable -Destination 'C:\Temp\GPOMigration'
+
+.NOTES
+    AUTHOR: Marc-Antoine ROBIN
+    CREATION: 2026-12-08
+    VERSION: 1.0.0
+    MODIFICATIONS:
+        2026-12-13: ported from MSGraphAPI 2.0.0 to v1 (1.29.0)
+
+.LINK
+    Get-IntunePolicy
+#>
+
+
+    [CmdletBinding()]
+    [OutputType([System.IO.FileInfo])]
+    param (
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true)]
+        [PSObject[]]$InputObject,
+
+        [Parameter(Mandatory = $true, Position = 1)]
+        [String]$Destination,
+
+        [ValidateLength(1, 1)]
+        [String]$Delimiter = ','
+    )
+
+    begin {
+        $InvocationName = $MyInvocation.InvocationName
+        $SettingRowList = [System.Collections.Generic.List[Object]]::New()
+        $AssignmentRowList = [System.Collections.Generic.List[Object]]::New()
+    }
+    process {
+        foreach ($Policy in $InputObject) {
+            [Int]$SettingIndex = 0
+            foreach ($Setting in $Policy.settings) {
+                # Lists: one value per line, objects: compressed json
+                [String]$SettingValue = @(foreach ($Item in @($Setting.Value)) {
+                        if (($null -eq $Item) -or ($Item -is [ValueType]) -or ($Item -is [String])) { "$Item" }
+                        else { ConvertTo-Json -InputObject $Item -Depth 100 -Compress }
+                    }) -join "`n"
+                $SettingRowList.Add([PSCustomObject]@{
+                        PolicyId          = $Policy.id
+                        PolicyName        = $Policy.Name
+                        PolicyType        = $Policy.Type
+                        Platform          = "$($Policy.platforms)"
+                        Resource          = $Policy.resource
+                        IsTargeted        = "$($Policy.targeted)"
+                        SettingRowId      = "$($Policy.id)|$SettingIndex"
+                        DefinitionId      = $Setting.DefinitionId
+                        SettingType       = $Setting.Type
+                        SettingPath       = $Setting.SettingPath
+                        TemplateId        = $Setting.TemplateId
+                        Scope             = $Setting.scope
+                        ParentSettingName = $Setting.ParentSettingName
+                        Name              = $Setting.Name
+                        Enabled           = $Setting.Enabled
+                        Value             = $SettingValue
+                        ValueText         = $Setting.ValueText
+                        RegistryKey       = $Setting.RegistryKey
+                        RegistryName      = $Setting.RegistryName
+                        ADMX              = $Setting.ADMX
+                        ADMXPolicyId      = $Setting.PolicyId
+                        SettingUri        = $Setting.settingUri
+                        InfoUrl           = $Setting.infoUrl
+                    })
+                $SettingIndex++
+            }
+            foreach ($AssignmentItem in $Policy.assignments) {
+                $AssignmentRowList.Add([PSCustomObject]@{
+                        PolicyId    = $Policy.id
+                        PolicyName  = $Policy.Name
+                        Action      = $AssignmentItem.Action
+                        TargetType  = $AssignmentItem.TargetType
+                        Target      = $AssignmentItem.Target
+                        TargetId    = $AssignmentItem.TargetId
+                        FilterType  = $AssignmentItem.FilterType
+                        Filter      = $AssignmentItem.Filter
+                        MemberCount = $AssignmentItem.MemberCount
+                    })
+            }
+        }
+    }
+    end {
+        if (-not (Test-Path -LiteralPath $Destination)) {
+            $null = New-Item -Path $Destination -ItemType Directory -Force -ErrorAction Stop
+        }
+        foreach ($Table in (('IntuneSettings.csv', $SettingRowList), ('IntuneAssignments.csv', $AssignmentRowList))) {
+            [String]$FilePath = Join-Path -Path $Destination -ChildPath $Table[0]
+            Write-Verbose -Message "[$InvocationName] Writing $($Table[1].Count) rows to [$FilePath]"
+            # An empty table still gets its header, so Power BI finds the columns
+            if ($Table[1].Count -eq 0) {
+                [String]$Header = if ($Table[0] -eq 'IntuneSettings.csv') {
+                    'PolicyId,PolicyName,PolicyType,Platform,Resource,IsTargeted,SettingRowId,DefinitionId,SettingType,SettingPath,TemplateId,Scope,ParentSettingName,Name,Enabled,Value,ValueText,RegistryKey,RegistryName,ADMX,ADMXPolicyId,SettingUri,InfoUrl'
+                }
+                else { 'PolicyId,PolicyName,Action,TargetType,Target,TargetId,FilterType,Filter,MemberCount' }
+                Set-Content -LiteralPath $FilePath -Value ('"{0}"' -f ($Header -split ',' -join """$Delimiter""")) -Encoding utf8 -ErrorAction Stop
+            }
+            else {
+                $Table[1] | Export-Csv -LiteralPath $FilePath -Delimiter $Delimiter -NoTypeInformation -Encoding utf8 -ErrorAction Stop
+            }
+            Get-Item -LiteralPath $FilePath
+        }
+    }
+}
+
+
+function Get-IntuneGPAnalyticsMapping {
+    <#
+.SYNOPSIS
+    Get the Intune mapping of the GPO settings uploaded to Group Policy analytics.
+
+.DESCRIPTION
+    Get the Group Policy analytics migration reports (groupPolicyMigrationReports) with their setting mappings,
+    one row per GPO setting:
+        ReportId, GroupPolicyObjectId, GPOName, OuDistinguishedName, Domain (DNS name built from the DC= parts of OuDistinguishedName),
+        MigrationReadiness = report columns
+        MappingId, ParentId, ChildIdList (separated by ;) = setting tree
+        SettingType, SettingScope, SettingCategory, SettingName, SettingDisplayName, SettingValue, SettingDisplayValue, SettingValueType = GPO setting
+        IsMdmSupported, MdmSupportedState, MdmCspName, MdmSettingUri, MdmMinimumOSVersion = MDM support
+        IntuneSettingDefinitionId = Settings Catalog definition id (DefinitionId of Get-IntunePolicy)
+        IntuneSettingUriList (separated by ;), AdmxSettingDefinitionId
+    The reports are read only.
+    GroupPolicyObjectId is the id given by Group Policy analytics, not the id of the GPO in Active Directory:
+    join the GPOs on their domain and name (Domain, GPOName).
+
+.PARAMETER Name
+    Names of the GPOs (displayName of the reports). By default, every report is returned.
+
+.PARAMETER Domain
+    DNS names of the domains of the GPOs (reports uploaded by Import-IntuneGPAnalyticsReport). By default, every report is returned.
+
+.EXAMPLE
+    PS C:\> Get-IntuneGPAnalyticsMapping | Where-Object -Property IsMdmSupported -EQ $false
+
+.EXAMPLE
+    PS C:\> Get-IntuneGPAnalyticsMapping -Name 'Workstation baseline' -Domain 'contoso.com'
+
+.NOTES
+    AUTHOR: Marc-Antoine ROBIN
+    CREATION: 2026-12-08
+    VERSION: 1.0.0
+    MODIFICATIONS:
+        2026-12-13: ported from MSGraphAPI 2.0.0 to v1 (1.29.0)
+
+.LINK
+    https://learn.microsoft.com/en-us/graph/api/resources/intune-gpanalyticsservice-grouppolicymigrationreport?view=graph-rest-beta
+#>
+
+
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param (
+        [Parameter(Position = 0, ValueFromPipelineByPropertyName = $true)]
+        [Alias('GPOName', 'DisplayName')]
+        [String[]]$Name,
+
+        [Parameter(Position = 1)]
+        [String[]]$Domain
+    )
+
+    begin {
+        $InvocationName = $MyInvocation.InvocationName
+        $NameFilter = @{}
+        $DomainFilter = @{}
+        foreach ($DomainName in $Domain) { $DomainFilter[$DomainName.ToLower()] = $true }
+    }
+    process {
+        foreach ($GPOName in $Name) { $NameFilter[$GPOName.ToLower()] = $true }
+    }
+    end {
+        # https://learn.microsoft.com/en-us/graph/throttling-limits#intune-gpanalytics-service-limits
+        $ReportList = @(Invoke-MgGraphRequestSingle -APIVersion 'beta' -Resource 'deviceManagement/groupPolicyMigrationReports' -Select 'id', 'groupPolicyObjectId', 'displayName', 'ouDistinguishedName', 'migrationReadiness' -ThrottlingDelay 30000 -ErrorAction Stop)
+        if ($NameFilter.Count -gt 0) {
+            $ReportList = @($ReportList.Where({ $NameFilter.ContainsKey("$($_.displayName)".ToLower()) }))
+        }
+        if ($DomainFilter.Count -gt 0) {
+            $ReportList = @($ReportList.Where({ $DomainFilter.ContainsKey((([Regex]::Matches("$($_.ouDistinguishedName)", '(?<=(^|,)\s*DC=)[^,]+', 'IgnoreCase').Value) -join '.').ToLower()) }))
+        }
+        Write-Verbose -Message "[$InvocationName] Reading the setting mappings of $($ReportList.Count) reports"
+        if ($ReportList.Count -eq 0) { return }
+        $ReportById = @{}
+        [Int]$RequestIndex = 0
+        [HashTable[]]$HashTable = foreach ($Report in $ReportList) {
+            $ReportById["$RequestIndex"] = $Report
+            @{
+                id     = "$RequestIndex"
+                method = 'GET'
+                url    = "deviceManagement/groupPolicyMigrationReports('{0}')?`$select=id&`$expand=groupPolicySettingMappings" -f [Uri]::EscapeDataString($Report.id.Replace("'", "''"))
+            }
+            $RequestIndex++
+        }
+        foreach ($Response in (Invoke-MgGraphRequestBatch -APIVersion 'beta' -Hashtable $HashTable -ThrottlingDelay 30 -MaxRetry 6 -DoNotLogErrors)) {
+            $Report = $ReportById["$($Response.id)"]
+            if ([int]$Response.status -ne 200) {
+                Write-Error -Message "[$InvocationName] Failed to read the mappings of the report [$($Report.displayName)] ($($Report.id)): $($Response.body.error.message)" -TargetObject $Report.id
+                continue
+            }
+            # Domain DNS name from the DC= parts of the distinguished name (Import-IntuneGPAnalyticsReport uses the domain distinguished name)
+            [String]$Domain = ([Regex]::Matches("$($Report.ouDistinguishedName)", '(?<=(^|,)\s*DC=)[^,]+', 'IgnoreCase').Value) -join '.'
+            foreach ($Mapping in $Response.body.groupPolicySettingMappings) {
+                [PSCustomObject]@{
+                    ReportId                  = $Report.id
+                    GroupPolicyObjectId       = "$($Report.groupPolicyObjectId)"
+                    GPOName                   = $Report.displayName
+                    OuDistinguishedName       = $Report.ouDistinguishedName
+                    Domain                    = $Domain.ToLower()
+                    MigrationReadiness        = $Report.migrationReadiness
+                    MappingId                 = $Mapping.id
+                    ParentId                  = $Mapping.parentId
+                    ChildIdList               = @($Mapping.childIdList) -join ';'
+                    SettingType               = $Mapping.settingType
+                    SettingScope              = $Mapping.settingScope
+                    SettingCategory           = $Mapping.settingCategory
+                    SettingName               = $Mapping.settingName
+                    SettingDisplayName        = $Mapping.settingDisplayName
+                    SettingValue              = $Mapping.settingValue
+                    SettingDisplayValue       = $Mapping.settingDisplayValue
+                    SettingValueType          = $Mapping.settingValueType
+                    IsMdmSupported            = $Mapping.isMdmSupported
+                    MdmSupportedState         = $Mapping.mdmSupportedState
+                    MdmCspName                = $Mapping.mdmCspName
+                    MdmSettingUri             = $Mapping.mdmSettingUri
+                    MdmMinimumOSVersion       = $Mapping.mdmMinimumOSVersion
+                    IntuneSettingDefinitionId = $Mapping.intuneSettingDefinitionId
+                    IntuneSettingUriList      = @($Mapping.intuneSettingUriList) -join ';'
+                    AdmxSettingDefinitionId   = $Mapping.admxSettingDefinitionId
+                }
+            }
+        }
+    }
+}
+
+
+function Import-IntuneGPAnalyticsReport {
+    <#
+.SYNOPSIS
+    Upload GPO xml reports to Group Policy analytics.
+
+.DESCRIPTION
+    Upload GPO xml reports (Get-GPOReport -ReportType Xml, saved by Export-GPO.ps1) to Intune Group Policy analytics
+    (groupPolicyMigrationReports/createMigrationReport), so Get-IntuneGPAnalyticsMapping returns the Intune mapping of their settings.
+
+    The GPO id, name and domain are read from the report. The report is uploaded with the domain distinguished name
+    (Ex: DC=contoso,DC=com) as ouDistinguishedName, so Get-IntuneGPAnalyticsMapping gives the domain of each GPO.
+    Group Policy analytics gives each report its own id: the GPOs are found by their name and domain.
+
+    Returns one object per file: Path, GPOName, GroupPolicyObjectId (Active Directory id), Domain, OuDistinguishedName,
+    Action (Uploaded, Replaced, Unchanged, Failed), ReportId.
+    With -WhatIf, the reports that would be uploaded are returned too, with Action = To upload or To replace (ReportId: the
+    existing report that would be replaced), so a dry run shows what the real run would do.
+
+.PARAMETER Path
+    Path of the GPO xml reports (alias FullName).
+
+.PARAMETER Replace
+    Delete the existing reports of the same GPOs (same name and domain) before the upload.
+    The reports of the other GPOs are never deleted.
+
+.PARAMETER ChangedOnly
+    Upload only the reports of the GPOs that are new or changed: a GPO whose report is already in Group Policy analytics with the
+    same modification time (ModifiedTime of the xml report = groupPolicyLastModifiedDateTime) is returned with Action = Unchanged.
+    The earlier report of a changed GPO is replaced (implies -Replace for those GPOs). The file hash cannot be used: every export
+    writes a new ReadTime in the report.
+
+.PARAMETER RoleScopeTagId
+    Scope tags of the reports. Default is: 0 (Default)
+
+.PARAMETER GroupPolicyObjectId
+    Upload only the reports of these GPO ids (Ex: the active GPOs). By default, every report is uploaded.
+    GPO ids can be duplicated in a domain: use -GroupPolicyObject to match the name as well.
+
+.PARAMETER GroupPolicyObject
+    Upload only the reports of these GPOs, matched by domain, id and name (GPO ids can be duplicated in a domain).
+    Objects with the DomainName, Id and DisplayName properties: rows of <domain>-GPOList.csv (Export-GPO.ps1) or Get-GPO output.
+    Cannot be used with -GroupPolicyObjectId. By default, every report is uploaded.
+
+.EXAMPLE
+Upload the reports of the GPOs in scope listed by Export-GPO.ps1.
+
+    PS C:\> $GPOInScope = Import-Csv -Path 'C:\Temp\GPOExport\contoso.com-GPOList.csv' | Where-Object -Property Status -NotMatch '(Skip|To be (removed|disabled))'
+    PS C:\> Get-ChildItem -Path 'C:\Temp\GPOExport\contoso.com' -Filter '*.xml' | Import-IntuneGPAnalyticsReport -GroupPolicyObject $GPOInScope -Replace -WhatIf
+
+.EXAMPLE
+Upload only the reports that changed since the previous export (scheduled runbook).
+
+    PS C:\> Get-ChildItem -Path "$Destination\contoso.com" -Filter '*.xml' | Import-IntuneGPAnalyticsReport -GroupPolicyObject $GPOInScope -ChangedOnly | Group-Object -Property Action -NoElement
+
+.NOTES
+    AUTHOR: Marc-Antoine ROBIN
+    CREATION: 2026-12-08
+    VERSION: 1.3.0
+    MODIFICATIONS:
+        2026-12-09: -ChangedOnly to upload only the new or changed reports; Action in the output
+        2026-12-13: -GroupPolicyObject to match the GPOs by domain, id and name (GPO ids can be duplicated in a domain)
+        2026-12-13: ported from MSGraphAPI 2.0.0 to v1 (1.29.0)
+        2026-12-13: -WhatIf returns the reports that would be uploaded (Action To upload / To replace)
+
+.LINK
+    https://learn.microsoft.com/en-us/graph/api/intune-gpanalyticsservice-grouppolicymigrationreport-createmigrationreport?view=graph-rest-beta
+#>
+
+
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([PSCustomObject])]
+    param (
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [Alias('FullName')]
+        [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
+        [String[]]$Path,
+
+        [Switch]$Replace,
+
+        [ValidateNotNullOrEmpty()]
+        [String[]]$RoleScopeTagId = @('0'),
+
+        [ValidateScript({ foreach ($Id in $_) { if ($Id -notmatch '^\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?$') { throw "Failed to validate [$Id] as a guid" } }; $true })]
+        [String[]]$GroupPolicyObjectId,
+
+        [ValidateNotNull()]
+        [PSObject[]]$GroupPolicyObject,
+
+        [Switch]$ChangedOnly
+    )
+
+    begin {
+        $InvocationName = $MyInvocation.InvocationName
+        $FileList = [System.Collections.Generic.List[Object]]::New()
+        if ($PSBoundParameters.ContainsKey('GroupPolicyObjectId') -and $PSBoundParameters.ContainsKey('GroupPolicyObject')) {
+            throw "[$InvocationName] Use -GroupPolicyObjectId or -GroupPolicyObject, not both"
+        }
+        $GPOIdFilter = @{}
+        foreach ($Id in $GroupPolicyObjectId) { $GPOIdFilter[$Id.Trim('{}').ToLower()] = $true }
+        # GPOs by domain|id|name
+        $GPOKeyFilter = [System.Collections.Generic.HashSet[String]]::New([StringComparer]::OrdinalIgnoreCase)
+        foreach ($GPO in $GroupPolicyObject) {
+            [String]$Id = "$($GPO.Id)".Trim('{}')
+            if (("$($GPO.DomainName)" -eq '') -or ($Id -eq '') -or ("$($GPO.DisplayName)" -eq '')) {
+                throw "[$InvocationName] Each -GroupPolicyObject needs DomainName, Id and DisplayName (Ex: rows of <domain>-GPOList.csv)"
+            }
+            $null = $GPOKeyFilter.Add("$($GPO.DomainName)|$Id|$($GPO.DisplayName)")
+        }
+        # Nothing to upload when the list of GPOs is given but empty
+        [Bool]$GPOFilterGiven = $PSBoundParameters.ContainsKey('GroupPolicyObject')
+    }
+    process {
+        foreach ($FilePath in $Path) {
+            try {
+                [xml]$Xml = Get-Content -LiteralPath $FilePath -Raw -ErrorAction Stop
+                [String]$GPOId = "$($Xml.DocumentElement.SelectSingleNode("*[local-name()='Identifier']/*[local-name()='Identifier']").InnerText)".Trim('{}').ToLower()
+                [String]$Domain = "$($Xml.DocumentElement.SelectSingleNode("*[local-name()='Identifier']/*[local-name()='Domain']").InnerText)".ToLower()
+                if (($Xml.DocumentElement.LocalName -ne 'GPO') -or ($GPOId -eq '') -or ($Domain -eq '')) {
+                    throw 'not a GPO xml report (no GPO id or domain)'
+                }
+                [String]$GPOName = "$($Xml.DocumentElement.SelectSingleNode("*[local-name()='Name']").InnerText)"
+                if (($GPOIdFilter.Count -gt 0) -and (-not $GPOIdFilter.ContainsKey($GPOId))) {
+                    Write-Verbose -Message "[$InvocationName] Skipping [$FilePath]: GPO $GPOId not in -GroupPolicyObjectId"
+                    continue
+                }
+                if ($GPOFilterGiven -and (-not $GPOKeyFilter.Contains("$Domain|$GPOId|$GPOName"))) {
+                    Write-Verbose -Message "[$InvocationName] Skipping [$FilePath]: GPO [$GPOName] ($GPOId) of [$Domain] not in -GroupPolicyObject"
+                    continue
+                }
+                $FileList.Add([PSCustomObject]@{
+                        Path                = (Resolve-Path -LiteralPath $FilePath).ProviderPath
+                        GPOName             = $GPOName
+                        GroupPolicyObjectId = $GPOId
+                        Domain              = $Domain
+                        OuDistinguishedName = 'DC=' + ($Domain.Split('.') -join ',DC=')
+                        ModifiedTime        = "$($Xml.DocumentElement.SelectSingleNode("*[local-name()='ModifiedTime']").InnerText)"
+                    })
+            }
+            catch {
+                Write-Error -Message "[$InvocationName] Failed to read [$FilePath]: $($_.Exception.Message)" -TargetObject $FilePath
+            }
+            finally {
+                $Xml = $null
+            }
+        }
+    }
+    end {
+        if ($FileList.Count -eq 0) { return }
+        # Existing reports by GPO name and domain (the report id is not the GPO id)
+        $ExistingByKey = @{}
+        if ($Replace.IsPresent -or $ChangedOnly.IsPresent) {
+            foreach ($Report in @(Invoke-MgGraphRequestSingle -APIVersion 'beta' -Resource 'deviceManagement/groupPolicyMigrationReports' -Select 'id', 'displayName', 'ouDistinguishedName', 'groupPolicyLastModifiedDateTime' -ThrottlingDelay 30000 -ErrorAction Stop)) {
+                [String]$Key = "$($Report.displayName)|$($Report.ouDistinguishedName)".ToLower()
+                if (-not $ExistingByKey.ContainsKey($Key)) { $ExistingByKey[$Key] = [System.Collections.Generic.List[Object]]::New() }
+                $ExistingByKey[$Key].Add($Report)
+            }
+        }
+        foreach ($File in $FileList) {
+            [String]$Key = "$($File.GPOName)|$($File.OuDistinguishedName)".ToLower()
+            $Existing = $ExistingByKey[$Key]
+            $File | Add-Member -NotePropertyName 'Action' -NotePropertyValue 'Uploaded'
+            if ($ChangedOnly.IsPresent -and ($null -ne $Existing) -and ($File.ModifiedTime.Length -ge 19)) {
+                # Unchanged: one report in Group Policy analytics with the same modification time (second precision, as written in the report)
+                $ReportTime = $Existing[0].groupPolicyLastModifiedDateTime
+                [String]$ReportTimeText = if ($ReportTime -is [DateTime]) {
+                    if ($ReportTime.Kind -eq [System.DateTimeKind]::Local) { $ReportTime = $ReportTime.ToUniversalTime() }
+                    $ReportTime.ToString('yyyy-MM-ddTHH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+                }
+                else { "$ReportTime" }
+                if (($Existing.Count -eq 1) -and ($ReportTimeText.Length -ge 19) -and ($ReportTimeText.Substring(0, 19) -eq $File.ModifiedTime.Substring(0, 19))) {
+                    $File.Action = 'Unchanged'
+                    $File | Select-Object -Property *, @{Label = 'ReportId'; Expression = { "$($Existing[0].id)" } }
+                    continue
+                }
+            }
+            [Bool]$ReplaceExisting = ($null -ne $Existing) -and ($Replace.IsPresent -or $ChangedOnly.IsPresent)
+            if (-not $PSCmdlet.ShouldProcess("$($File.GPOName) ($($File.Domain))", 'Upload the GPO report to Group Policy analytics')) {
+                # -WhatIf: return what the real run would do (a declined -Confirm returns nothing)
+                if ($WhatIfPreference) {
+                    $File.Action = if ($ReplaceExisting) { 'To replace' } else { 'To upload' }
+                    $File | Select-Object -Property *, @{Label = 'ReportId'; Expression = { if ($ReplaceExisting) { ($Existing | ForEach-Object -Process { "$($_.id)" }) -join ', ' } else { '' } } }
+                }
+                continue
+            }
+            # Replace: delete the existing reports of the GPO first
+            if ($ReplaceExisting) {
+                $File.Action = 'Replaced'
+                foreach ($Report in $Existing) {
+                    try {
+                        $null = Invoke-MgGraphRequestSingle -APIVersion 'beta' -Method 'DELETE' -Resource ("deviceManagement/groupPolicyMigrationReports('{0}')" -f [Uri]::EscapeDataString($Report.id.Replace("'", "''"))) -ThrottlingDelay 30000 -ErrorAction Stop
+                    }
+                    catch {
+                        Write-Error -Message "[$InvocationName] Failed to delete the report [$($Report.displayName)] ($($Report.id)): $($_.Exception.Message)" -TargetObject $Report.id
+                    }
+                }
+            }
+            $Body = @{
+                groupPolicyObjectFile = @{
+                    ouDistinguishedName = $File.OuDistinguishedName
+                    roleScopeTagIds     = @($RoleScopeTagId)
+                    content             = [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($File.Path))
+                }
+            } | ConvertTo-Json -Depth 100 -Compress
+            try {
+                Write-Verbose -Message "[$InvocationName] Uploading [$($File.Path)]"
+                $Response = Invoke-MgGraphRequestSingle -APIVersion 'beta' -Method 'POST' -Resource 'deviceManagement/groupPolicyMigrationReports/createMigrationReport' -Body $Body -ThrottlingDelay 30000 -ErrorAction Stop
+                $File | Select-Object -Property *, @{Label = 'ReportId'; Expression = { if ($null -ne $Response.value) { "$($Response.value)" } else { "$Response" } } }
+            }
+            catch {
+                Write-Error -Message "[$InvocationName] Failed to upload [$($File.Path)]: $($_.Exception.Message)" -TargetObject $File.Path
+                $File.Action = 'Failed'
+                $File | Select-Object -Property *, @{Label = 'ReportId'; Expression = { '' } }
+            }
+            finally {
+                $Body = $null
+            }
+        }
     }
 }
 
